@@ -151,6 +151,9 @@ func (txl *TransactionLayer) handleRequestBackground(req *Request) {
 	}
 }
 
+// serverTxKeyAck2xxSuffix makes key for ACK on 2xx that reuses branch of INVITE
+const serverTxKeyAck2xxSuffix = "__ack2xx"
+
 func (txl *TransactionLayer) handleRequest(req *Request) error {
 	if req.IsCancel() {
 		// Match transaction https://datatracker.ietf.org/doc/html/rfc3261#section-9.2
@@ -189,6 +192,16 @@ func (txl *TransactionLayer) handleRequest(req *Request) error {
 	if err != nil {
 		txl.rejectMalformedRequest(req, err)
 		return fmt.Errorf("make key failed: %w", err)
+	}
+
+	if req.IsAck() {
+		// ACK for 2xx is separate transaction and must have new branch
+		// https://datatracker.ietf.org/doc/html/rfc3261#section-13.2.2.4
+		// Some UAs reuse branch of INVITE. It would match INVITE transaction, which expects only ACK for non-2xx,
+		// and request handler would never see it. Handle it as its own transaction.
+		if tx, exists := txl.getServerTx(key); exists && tx.accepted.Load() {
+			key += serverTxKeyAck2xxSuffix
+		}
 	}
 
 	return txl.serverTxRequest(req, key)

@@ -211,6 +211,7 @@ func (tx *ServerTx) actRespondComplete() fsmInput {
 }
 
 func (tx *ServerTx) actRespondAccept() fsmInput {
+	tx.accepted.Store(true)
 	if err := tx.passResp(); err != nil {
 		return server_input_transport_err
 	}
