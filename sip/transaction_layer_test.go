@@ -179,3 +179,77 @@ func TestTransactionLayerClientTx(t *testing.T) {
 	require.Equal(t, 2, tp.udp.pool.Size())
 	assert.True(t, tp.udp.pool.Get("127.0.0.1:9876") != nil)
 }
+
+func TestTransactionLayerAckReusingInviteBranch(t *testing.T) {
+	// Listen on a UDP port to receive our responses.
+	receiverConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	defer receiverConn.Close()
+	receiverAddr := receiverConn.LocalAddr().String()
+
+	parse := func(method string, cseq string) *Request {
+		raw := strings.Join([]string{
+			method + " sip:bob@127.0.0.1:15073 SIP/2.0",
+			"Via: SIP/2.0/UDP " + receiverAddr + ";branch=z9hG4bK-samebranch",
+			"From: <sip:alice@example.com>;tag=from1",
+			"To: <sip:bob@example.com>",
+			"Call-ID: ack-reusing-invite-branch",
+			"CSeq: " + cseq,
+			"Content-Length: 0",
+			"",
+			"",
+		}, "\r\n")
+
+		msg, err := ParseMessage([]byte(raw))
+		require.NoError(t, err)
+
+		req := msg.(*Request)
+		req.SetTransport("UDP")
+		req.SetSource(receiverAddr)
+		return req
+	}
+
+	run := func(t *testing.T, localAddr string, status int) (acks int32, transactions int) {
+		tp := NewTransportLayer(net.DefaultResolver, NewParser(), nil)
+		txl := NewTransactionLayer(tp)
+		defer txl.Close()
+
+		_, err := tp.udp.CreateConnection(
+			context.TODO(),
+			testCreateAddr(t, localAddr),
+			testCreateAddr(t, receiverAddr),
+			tp.handleMessage,
+		)
+		require.NoError(t, err)
+
+		txl.OnRequest(func(req *Request, tx *ServerTx) {
+			if req.IsAck() {
+				atomic.AddInt32(&acks, 1)
+				return
+			}
+			require.NoError(t, tx.Respond(NewResponseFromRequest(req, status, "", nil)))
+		})
+
+		require.NoError(t, txl.handleRequest(parse("INVITE", "1 INVITE")))
+		require.NoError(t, txl.handleRequest(parse("ACK", "1 ACK")))
+
+		txl.serverTransactions.lock()
+		transactions = len(txl.serverTransactions.items)
+		txl.serverTransactions.unlock()
+		return atomic.LoadInt32(&acks), transactions
+	}
+
+	t.Run("After2xx", func(t *testing.T) {
+		// Request handler must see ACK, in transaction next to INVITE one
+		acks, transactions := run(t, "127.0.0.1:15073", 200)
+		assert.EqualValues(t, 1, acks)
+		assert.Equal(t, 2, transactions)
+	})
+
+	t.Run("AfterNon2xx", func(t *testing.T) {
+		// ACK belongs to INVITE transaction
+		acks, transactions := run(t, "127.0.0.1:15074", 486)
+		assert.EqualValues(t, 0, acks)
+		assert.Equal(t, 1, transactions)
+	})
+}
