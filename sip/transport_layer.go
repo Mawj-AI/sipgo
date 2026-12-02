@@ -41,6 +41,7 @@ type TransportLayer struct {
 	// connectionReuse will force connection reuse when passing request
 	connectionReuse bool
 	readFilter      TransportReadFilter
+	tlsClientConfig func(raddr Addr) *tls.Config
 
 	// dnsPreferSRV does always SRV lookup first
 	dnsPreferSRV bool
@@ -72,6 +73,14 @@ func WithTransportLayerDNSLookupSRV(preferSRV bool) TransportLayerOption {
 func WithTransportLayerReadFilter(f TransportReadFilter) TransportLayerOption {
 	return func(l *TransportLayer) {
 		l.readFilter = f
+	}
+}
+
+// WithTransportLayerTLSClientConfig allows choosing TLS config per outgoing TLS or WSS connection.
+// raddr is address being dialed. Returning nil uses default tls config.
+func WithTransportLayerTLSClientConfig(f func(raddr Addr) *tls.Config) TransportLayerOption {
+	return func(l *TransportLayer) {
+		l.tlsClientConfig = f
 	}
 }
 
@@ -192,6 +201,7 @@ func (l *TransportLayer) withTransports(conf TransportsConfig) {
 		l.tls = conf.TLS
 		l.tls.connectionReuse = l.connectionReuse
 		l.tls.readFilter = l.readFilter
+		l.tls.clientConfig = l.tlsClientConfig
 	}
 	if conf.WS != nil && l.ws == nil {
 		l.ws = conf.WS
@@ -202,6 +212,7 @@ func (l *TransportLayer) withTransports(conf TransportsConfig) {
 		l.wss = conf.WSS
 		l.wss.connectionReuse = l.connectionReuse
 		l.wss.readFilter = l.readFilter
+		l.wss.clientConfig = l.tlsClientConfig
 	}
 }
 

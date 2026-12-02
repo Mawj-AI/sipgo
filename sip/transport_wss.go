@@ -13,6 +13,9 @@ import (
 // TLS transport implementation
 type TransportWSS struct {
 	*TransportWS
+
+	// clientConfig is set by WithTransportLayerTLSClientConfig
+	clientConfig func(raddr Addr) *tls.Config
 }
 
 func (t *TransportWSS) init(par *Parser, dialTLSConf *tls.Config) {
@@ -93,7 +96,7 @@ func (t *TransportWSS) CreateConnection(ctx context.Context, laddr Addr, raddr A
 		}
 
 		log.Debug("Setuping TLS connection", "hostname", hostname)
-		tlsConn := t.dialer.TLSClient(conn, hostname)
+		tlsConn := tls.Client(conn, tlsDialConfig(t.dialer.TLSConfig, t.clientConfig, raddr, hostname))
 
 		u, err := url.ParseRequestURI(t.DialURI(addr))
 		if err != nil {

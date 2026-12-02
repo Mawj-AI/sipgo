@@ -14,22 +14,35 @@ type TransportTLS struct {
 	*TransportTCP
 
 	// rootPool *x509.CertPool
-	tlsClient func(conn net.Conn, hostname string) *tls.Conn
+	tlsClient func(conn net.Conn, raddr Addr, hostname string) *tls.Conn
+
+	// clientConfig is set by WithTransportLayerTLSClientConfig
+	clientConfig func(raddr Addr) *tls.Config
 }
 
 func (t *TransportTLS) init(par *Parser, dialTLSConf *tls.Config) {
 	t.TransportTCP.init(par)
 	t.transport = "TLS"
 	// p.rootPool = roots
-	t.tlsClient = func(conn net.Conn, hostname string) *tls.Conn {
-		config := dialTLSConf
-
-		if config.ServerName == "" {
-			config = config.Clone()
-			config.ServerName = hostname
-		}
-		return tls.Client(conn, config)
+	t.tlsClient = func(conn net.Conn, raddr Addr, hostname string) *tls.Conn {
+		return tls.Client(conn, tlsDialConfig(dialTLSConf, t.clientConfig, raddr, hostname))
 	}
+}
+
+// tlsDialConfig returns config for dialing raddr: one that choose returns for it, otherwise conf.
+// Hostname is used as ServerName if config has none.
+func tlsDialConfig(conf *tls.Config, choose func(raddr Addr) *tls.Config, raddr Addr, hostname string) *tls.Config {
+	if choose != nil {
+		if c := choose(raddr); c != nil {
+			conf = c
+		}
+	}
+
+	if conf.ServerName == "" {
+		conf = conf.Clone()
+		conf.ServerName = hostname
+	}
+	return conf
 }
 
 func (t *TransportTLS) String() string {
@@ -68,7 +81,7 @@ func (t *TransportTLS) CreateConnection(ctx context.Context, laddr Addr, raddr A
 			return nil, fmt.Errorf("dial TCP error: %w", err)
 		}
 
-		tlsConn := t.tlsClient(conn, hostname)
+		tlsConn := t.tlsClient(conn, raddr, hostname)
 
 		if err := tlsConn.HandshakeContext(ctx); err != nil {
 			_ = conn.Close()
