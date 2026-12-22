@@ -47,6 +47,10 @@ type TransportReadProps struct {
 // TransportReadFilter can inspect or replace raw bytes before SIP parsing.
 type TransportReadFilter func(info TransportReadProps, data []byte) ([]byte, error)
 
+// TransportParseErrorHandler is told of data that could not be parsed as SIP. raddr is the sender as
+// host:port, which over UDP can be forged. It runs on the read loop, so it must not block.
+type TransportParseErrorHandler func(network string, raddr string, err error)
+
 // DefaultPort returns transport default port by network.
 func DefaultPort(transport string) int {
 	switch ASCIIToLower(transport) {

@@ -2,6 +2,7 @@ package sip
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -145,10 +146,20 @@ func (txl *TransactionLayer) handleMessage(msg Message) {
 	}
 }
 
+// errMalformedRequest marks request that can not create transaction. It is fault of sender, not ours.
+var errMalformedRequest = errors.New("malformed request")
+
 func (txl *TransactionLayer) handleRequestBackground(req *Request) {
-	if err := txl.handleRequest(req); err != nil {
-		txl.log.Error("Server tx failed to handle request", "error", err, "req", req.StartLine())
+	err := txl.handleRequest(req)
+	if err == nil {
+		return
 	}
+
+	level := slog.LevelError
+	if errors.Is(err, errMalformedRequest) {
+		level = slog.LevelWarn
+	}
+	txl.log.Log(context.Background(), level, "Server tx failed to handle request", "error", err, "req", req.StartLine(), "source", req.Source())
 }
 
 // serverTxKeyAck2xxSuffix makes key for ACK on 2xx that reuses branch of INVITE
@@ -166,7 +177,7 @@ func (txl *TransactionLayer) handleRequest(req *Request) error {
 		key, err := makeServerTxKey(req, INVITE)
 		if err != nil {
 			txl.rejectMalformedRequest(req, err)
-			return fmt.Errorf("make key failed: %w", err)
+			return fmt.Errorf("%w: make key failed: %w", errMalformedRequest, err)
 		}
 
 		tx, exists := txl.getServerTx(key)
@@ -191,7 +202,7 @@ func (txl *TransactionLayer) handleRequest(req *Request) error {
 	key, err := makeServerTxKey(req, "")
 	if err != nil {
 		txl.rejectMalformedRequest(req, err)
-		return fmt.Errorf("make key failed: %w", err)
+		return fmt.Errorf("%w: make key failed: %w", errMalformedRequest, err)
 	}
 
 	if req.IsAck() {
