@@ -47,6 +47,8 @@ type TransportLayer struct {
 	// dnsPreferSRV does always SRV lookup first
 	dnsPreferSRV bool
 	dnsPreferIP  int // 0 - no preference , 1 -ip4, 2 - ip6
+	// dnsIPv4Only never asks for AAAA records
+	dnsIPv4Only bool
 }
 
 type TransportLayerOption func(l *TransportLayer)
@@ -90,6 +92,14 @@ func WithTransportLayerTLSClientConfig(f func(raddr Addr) *tls.Config) Transport
 func WithTransportLayerParseErrorHandler(f TransportParseErrorHandler) TransportLayerOption {
 	return func(l *TransportLayer) {
 		l.onParseError = f
+	}
+}
+
+// WithTransportLayerDNSLookupIPv4Only looks up only A records, for hosts without IPv6.
+// By default AAAA is looked up as well, and lookup takes as long as the slower of two.
+func WithTransportLayerDNSLookupIPv4Only(ipv4Only bool) TransportLayerOption {
+	return func(l *TransportLayer) {
+		l.dnsIPv4Only = ipv4Only
 	}
 }
 
@@ -693,7 +703,7 @@ func (l *TransportLayer) resolveAddr(ctx context.Context, network string, host s
 	log := l.log
 	defer func(start time.Time) {
 		if dur := time.Since(start); dur > 50*time.Millisecond {
-			l.log.Warn("DNS resolution is slow", "dur", dur)
+			l.log.Warn("DNS resolution is slow", "host", host, "dur", dur)
 		}
 	}(time.Now())
 
@@ -719,7 +729,7 @@ func (l *TransportLayer) resolveAddrIP(ctx context.Context, hostname string, add
 	l.log.Debug("DNS Resolving", "host", hostname)
 
 	// Do local resolving
-	ips, err := l.dnsResolver.LookupIPAddr(ctx, hostname)
+	ips, err := l.lookupIPAddr(ctx, hostname)
 	if err != nil {
 		return err
 	}
@@ -752,6 +762,30 @@ func (l *TransportLayer) resolveAddrIP(ctx context.Context, hostname string, add
 	return nil
 }
 
+func (l *TransportLayer) lookupIPAddr(ctx context.Context, hostname string) ([]net.IPAddr, error) {
+	if !l.dnsIPv4Only {
+		return l.dnsResolver.LookupIPAddr(ctx, hostname)
+	}
+
+	ips, err := l.dnsResolver.LookupIP(ctx, l.dnsNetwork(), hostname)
+	if err != nil {
+		return nil, err
+	}
+
+	addrs := make([]net.IPAddr, len(ips))
+	for i, ip := range ips {
+		addrs[i] = net.IPAddr{IP: ip}
+	}
+	return addrs, nil
+}
+
+func (l *TransportLayer) dnsNetwork() string {
+	if l.dnsIPv4Only {
+		return "ip4"
+	}
+	return "ip"
+}
+
 func (l *TransportLayer) resolveAddrSRV(ctx context.Context, network string, hostname string, sipScheme string, addr *Addr) error {
 	log := l.log
 	var proto string
@@ -776,7 +810,7 @@ func (l *TransportLayer) resolveAddrSRV(ctx context.Context, network string, hos
 	log.Debug("SRV resolved", "addrs", addrs)
 	record := addrs[0]
 
-	ips, err := l.dnsResolver.LookupIP(ctx, "ip", record.Target)
+	ips, err := l.dnsResolver.LookupIP(ctx, l.dnsNetwork(), record.Target)
 	if err != nil {
 		return err
 	}
