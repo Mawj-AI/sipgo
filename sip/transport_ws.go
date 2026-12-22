@@ -24,10 +24,11 @@ var (
 
 // WS transport implementation
 type TransportWS struct {
-	parser     *Parser
-	log        *slog.Logger
-	transport  string
-	readFilter TransportReadFilter
+	parser       *Parser
+	log          *slog.Logger
+	transport    string
+	readFilter   TransportReadFilter
+	onParseError TransportParseErrorHandler
 
 	// ReadTimeout limits how long a WS or WSS connection may block waiting for
 	// a frame. It is copied when the connection is created. A non-positive
@@ -219,7 +220,7 @@ func (t *TransportWS) readConnection(conn *WSConnection, laddr string, raddr str
 				return
 			}
 
-			t.log.Error("Got TCP error", "error", err)
+			t.log.Warn("Got TCP error", "raddr", raddr, "error", err)
 			return
 		}
 
@@ -243,7 +244,7 @@ func (t *TransportWS) readConnection(conn *WSConnection, laddr string, raddr str
 				RemoteAddr: conn.RemoteAddr(),
 			}, data)
 			if err != nil {
-				t.log.Error("Read filter error", "laddr", laddr, "raddr", raddr, "error", err)
+				t.log.Warn("Read filter error", "laddr", laddr, "raddr", raddr, "error", err)
 				return
 			}
 			if len(filtered) == 0 {
@@ -277,7 +278,10 @@ func (t *TransportWS) readConnection(conn *WSConnection, laddr string, raddr str
 func (t *TransportWS) parseMessage(data []byte, src string, handler MessageHandler) error {
 	msg, err := t.parser.ParseSIP(data) //Very expensive operationParseSIP
 	if err != nil {
-		t.log.Error("failed to parse", "error", err, "data", string(data))
+		t.log.Warn("failed to parse", "raddr", src, "error", err, "data", string(data))
+		if t.onParseError != nil {
+			t.onParseError(t.Network(), src, err)
+		}
 		return err
 	}
 

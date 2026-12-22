@@ -24,6 +24,7 @@ type TransportUDP struct {
 	log             *slog.Logger
 	connectionReuse bool
 	readFilter      TransportReadFilter
+	onParseError    TransportParseErrorHandler
 }
 
 func (t *TransportUDP) init(par *Parser) {
@@ -169,7 +170,7 @@ func (t *TransportUDP) readListenerConnection(conn *UDPConnection, laddr string,
 				RemoteAddr: raddr,
 			}, data)
 			if err != nil {
-				t.log.Error("Read filter error", "laddr", laddr, "raddr", rastr, "error", err)
+				t.log.Warn("Read filter error", "laddr", laddr, "raddr", rastr, "error", err)
 				return
 			}
 			if len(filtered) == 0 {
@@ -230,7 +231,10 @@ func (t *TransportUDP) parseAndHandle(data []byte, src string, handler MessageHa
 
 	msg, err := t.parser.ParseSIP(data) //Very expensive operation
 	if err != nil {
-		t.log.Error("failed to parse", "data", string(data), "error", err)
+		t.log.Warn("failed to parse", "raddr", src, "error", err, "data", string(data))
+		if t.onParseError != nil {
+			t.onParseError(t.Network(), src, err)
+		}
 		return
 	}
 

@@ -19,6 +19,7 @@ type TransportTCP struct {
 	log             *slog.Logger
 	connectionReuse bool
 	readFilter      TransportReadFilter
+	onParseError    TransportParseErrorHandler
 
 	// ReadTimeout limits how long a TCP or TLS connection may block waiting
 	// for data. It is copied when the connection is created. A non-positive
@@ -184,7 +185,8 @@ func (t *TransportTCP) readConnection(conn *TCPConnection, laddr string, raddr s
 				return
 			}
 
-			t.log.Error("Read error", "error", err)
+			// Mostly the remote's doing: a reset, or a failed TLS handshake.
+			t.log.Warn("Read error", "raddr", raddr, "error", err)
 			return
 		}
 
@@ -200,7 +202,7 @@ func (t *TransportTCP) readConnection(conn *TCPConnection, laddr string, raddr s
 				RemoteAddr: conn.RemoteAddr(),
 			}, data)
 			if err != nil {
-				t.log.Error("Read filter error", "laddr", laddr, "raddr", raddr, "error", err)
+				t.log.Warn("Read filter error", "laddr", laddr, "raddr", raddr, "error", err)
 				return
 			}
 			if len(filtered) == 0 {
@@ -251,7 +253,10 @@ func (t *TransportTCP) parseStream(par *ParserStream, data []byte, src string, h
 		if err == ErrParseSipPartial {
 			return nil
 		}
-		t.log.Error("failed to parse", "error", err, "data", string(data))
+		t.log.Warn("failed to parse", "raddr", src, "error", err, "data", string(data))
+		if t.onParseError != nil {
+			t.onParseError(t.Network(), src, err)
+		}
 		return err
 	}
 	return nil

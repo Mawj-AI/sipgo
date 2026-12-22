@@ -41,6 +41,7 @@ type TransportLayer struct {
 	// connectionReuse will force connection reuse when passing request
 	connectionReuse bool
 	readFilter      TransportReadFilter
+	onParseError    TransportParseErrorHandler
 
 	// dnsPreferSRV does always SRV lookup first
 	dnsPreferSRV bool
@@ -72,6 +73,14 @@ func WithTransportLayerDNSLookupSRV(preferSRV bool) TransportLayerOption {
 func WithTransportLayerReadFilter(f TransportReadFilter) TransportLayerOption {
 	return func(l *TransportLayer) {
 		l.readFilter = f
+	}
+}
+
+// WithTransportLayerParseErrorHandler calls f for data received that could not be parsed, on every transport.
+// Use it to count or block senders of malformed messages, which never reach a request handler.
+func WithTransportLayerParseErrorHandler(f TransportParseErrorHandler) TransportLayerOption {
+	return func(l *TransportLayer) {
+		l.onParseError = f
 	}
 }
 
@@ -138,22 +147,26 @@ func NewTransportLayer(
 			log:             l.log.With("caller", "Transport<UDP>"),
 			connectionReuse: l.connectionReuse,
 			readFilter:      l.readFilter,
+			onParseError:    l.onParseError,
 		},
 		TCP: &TransportTCP{
 			log:             l.log.With("caller", "Transport<TCP>"),
 			connectionReuse: l.connectionReuse,
 			readFilter:      l.readFilter,
+			onParseError:    l.onParseError,
 		},
 		TLS: &TransportTLS{
 			TransportTCP: &TransportTCP{
 				log:             l.log.With("caller", "Transport<TLS>"),
 				connectionReuse: l.connectionReuse,
 				readFilter:      l.readFilter,
+				onParseError:    l.onParseError,
 			},
 		},
 		WS: &TransportWS{
-			log:        l.log.With("caller", "Transport<WS>"),
-			readFilter: l.readFilter,
+			log:          l.log.With("caller", "Transport<WS>"),
+			readFilter:   l.readFilter,
+			onParseError: l.onParseError,
 		},
 		// TODO. Using default dial tls, but it needs to configurable via client
 		WSS: &TransportWSS{
@@ -162,6 +175,7 @@ func NewTransportLayer(
 				connectionReuse: l.connectionReuse,
 				DialURI:         func(host string) string { return "wss://" + host },
 				readFilter:      l.readFilter,
+				onParseError:    l.onParseError,
 			},
 		},
 	}
@@ -182,26 +196,31 @@ func (l *TransportLayer) withTransports(conf TransportsConfig) {
 		l.udp = conf.UDP
 		l.udp.connectionReuse = l.connectionReuse
 		l.udp.readFilter = l.readFilter
+		l.udp.onParseError = l.onParseError
 	}
 	if conf.TCP != nil && l.tcp == nil {
 		l.tcp = conf.TCP
 		l.tcp.connectionReuse = l.connectionReuse
 		l.tcp.readFilter = l.readFilter
+		l.tcp.onParseError = l.onParseError
 	}
 	if conf.TLS != nil && l.tls == nil {
 		l.tls = conf.TLS
 		l.tls.connectionReuse = l.connectionReuse
 		l.tls.readFilter = l.readFilter
+		l.tls.onParseError = l.onParseError
 	}
 	if conf.WS != nil && l.ws == nil {
 		l.ws = conf.WS
 		l.ws.connectionReuse = l.connectionReuse
 		l.ws.readFilter = l.readFilter
+		l.ws.onParseError = l.onParseError
 	}
 	if conf.WSS != nil && l.wss == nil {
 		l.wss = conf.WSS
 		l.wss.connectionReuse = l.connectionReuse
 		l.wss.readFilter = l.readFilter
+		l.wss.onParseError = l.onParseError
 	}
 }
 
